@@ -1,0 +1,89 @@
+services:
+  kafka:
+    image: confluentinc/cp-kafka:7.6.3
+    ports:
+      - "9092:9092"
+    environment:
+      CLUSTER_ID: "qBrgiFMvS06OIeOXdqfkkQ"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_CREATE_TOPICS: "signals-float-3p:3:1,signals-double-3p:3:1,signals-int-3p:3:1,signals-float-5p:5:1,signals-double-5p:5:1,signals-int-5p:5:1"
+    healthcheck:
+      test: nc -z localhost 9092 || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    ports:
+      - "29093:9093"
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --memory
+      - 4G
+      - --kafka-addr
+      - PLAINTEXT://0.0.0.0:9093
+      - --advertise-kafka-addr
+      - PLAINTEXT://redpanda:9093
+      - --pandaproxy-addr
+      - PLAINTEXT://0.0.0.0:8082
+      - --advertise-pandaproxy-addr
+      - PLAINTEXT://redpanda:8082
+      - --rpc-addr
+      - 0.0.0.0:33145
+      - --advertise-rpc-addr
+      - redpanda:33145
+    healthcheck:
+      test: curl -f http://localhost:9644/v1/status/ready || exit 1
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  rest-proxy:
+    image: confluentinc/cp-kafka-rest:7.6.3
+    ports:
+      - "8082:8082"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_REST_HOST_NAME: rest-proxy
+      KAFKA_REST_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_REST_LISTENERS: http://0.0.0.0:8082
+    healthcheck:
+      test: curl -f http://localhost:8082/ || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  benchmark:
+    build:
+      context: ./benchmark
+      dockerfile: Dockerfile
+    depends_on:
+      kafka:
+        condition: service_healthy
+      rest-proxy:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER: kafka:9092
+      REST_PROXY_KAFKA: http://rest-proxy:8082
+      REDPANDA_BROKER: redpanda:9093
+      REST_PROXY_REDPANDA: http://redpanda:8082
+      TOPIC: benchmark-topic
+      BATCH_SIZE: "5000"
+      ITERATIONS: "3"
+      WARMUP: "1"
