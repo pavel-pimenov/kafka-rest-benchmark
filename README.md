@@ -1,15 +1,28 @@
 # Kafka / Redpanda REST Benchmark
 
 Бенчмарк сравнивает пропускную способность (throughput) записи сообщений в
-[Kafka](https://kafka.apache.org/) и [Redpanda](https://redpanda.com/) четырьмя
-способами:
+[Kafka](https://kafka.apache.org/) и [Redpanda](https://redpanda.com/) двумя
+транспортами (нативный Kafka-протокол и HTTP REST) и несколькими режимами
+сжатия для бинарного протокола.
 
-| Режим            | Транспорт            | Клиент                          |
-| ---------------- | -------------------- | ------------------------------- |
-| Kafka binary     | native Kafka протокол | `confluent-kafka` (librdkafka)  |
-| Kafka REST       | HTTP через Confluent REST Proxy | `requests`            |
-| Redpanda binary  | native Kafka протокол | `confluent-kafka` (librdkafka)  |
-| Redpanda REST    | HTTP через Redpanda Pandaproxy | `requests`            |
+| Режим              | Транспорт             | Клиент                          | Сжатие                |
+| ------------------ | --------------------- | ------------------------------- | --------------------- |
+| Kafka binary       | native Kafka протокол | `confluent-kafka` (librdkafka)  | `none` (отключено)    |
+| Kafka gzip         | native Kafka протокол | `confluent-kafka` (librdkafka)  | `gzip`                |
+| Kafka snappy       | native Kafka протокол | `confluent-kafka` (librdkafka)  | `snappy`              |
+| Kafka lz4          | native Kafka протокол | `confluent-kafka` (librdkafka)  | `lz4`                 |
+| Kafka zstd         | native Kafka протокол | `confluent-kafka` (librdkafka)  | `zstd`                |
+| Kafka REST         | HTTP через Confluent REST Proxy | `requests`            | на стороне прокси     |
+| Redpanda binary    | native Kafka протокол | `confluent-kafka` (librdkafka)  | `none` (отключено)    |
+| Redpanda gzip      | native Kafka протокол | `confluent-kafka` (librdkafka)  | `gzip`                |
+| Redpanda snappy    | native Kafka протокол | `confluent-kafka` (librdkafka)  | `snappy`              |
+| Redpanda lz4       | native Kafka протокол | `confluent-kafka` (librdkafka)  | `lz4`                 |
+| Redpanda zstd      | native Kafka протокол | `confluent-kafka` (librdkafka)  | `zstd`                |
+| Redpanda REST      | HTTP через Redpanda Pandaproxy | `requests`            | на стороне прокси     |
+
+Сжатие в бинарном режиме задаётся параметром `compression.type` продюсера
+librdkafka. По умолчанию (без явного указания) используется `none` — сообщения
+передаются без сжатия.
 
 ## Описание проекта
 
@@ -36,13 +49,16 @@ endpoint'ов ключ и значение кодируются в base64 (би�
 - Итог — среднее время по итерациям и расчётная скорость `BATCH_SIZE / avg`
   (сообщений в секунду).
 - Для binary-режима используется `acks=1`, `linger.ms=5`, пакетная отправка
-  с `flush()` в конце.
+  с `flush()` в конце. Сжатие (`compression.type`) перебирается по списку
+  `none` / `gzip` / `snappy` / `lz4` / `zstd` (см. `COMPRESSIONS` в
+  `benchmark/benchmark.py`).
 
 Параметры задаются переменными окружения и легко меняются в `docker-compose.yml`.
 
 ## Результаты теста
 
-Тест пройден успешно — все 4 режима отработали без ошибок.
+Тест пройден успешно — все 12 режимов (5 вариантов сжатия × 2 брокера + 2 REST)
+отработали без ошибок.
 
 Конфигурация прогона: `BATCH_SIZE=5000`, `ITERATIONS=3`, `WARMUP=1`,
 `TOPIC=benchmark-topic`.
@@ -50,21 +66,37 @@ endpoint'ов ключ и значение кодируются в base64 (би�
 ```
 ================================================================
 Rank  Protocol             avg sec           msg/s
-1     Kafka binary          0.0282         177,023
-2     Redpanda binary       0.0284         176,106
-3     Kafka REST            0.0771          64,856
-4     Redpanda REST         6.2749             797
+1     Redpanda zstd         0.0250         200,029
+2     Kafka zstd            0.0252         198,060
+3     Redpanda lz4          0.0253         197,809
+4     Redpanda snappy       0.0253         197,387
+5     Kafka lz4             0.0264         189,386
+6     Redpanda binary       0.0265         188,567
+7     Kafka snappy          0.0266         187,990
+8     Kafka binary          0.0273         183,094
+9     Kafka REST            0.0631          79,245
+10    Redpanda gzip         0.0715          69,915
+11    Kafka gzip            0.0748          66,885
+12    Redpanda REST         6.2832             796
 ================================================================
-Fastest: Kafka binary at 177,023 msg/s
-Kafka binary is 222.16x faster than Redpanda REST
+Fastest: Redpanda zstd at 200,029 msg/s
+Redpanda zstd is 251.37x faster than Redpanda REST
 ```
 
-| Место | Протокол         | Среднее время, с | Пропускная способность, msg/s |
-| ----- | ---------------- | ---------------- | ----------------------------- |
-| 1     | Kafka binary     | 0.0282           | 177 023                       |
-| 2     | Redpanda binary  | 0.0284           | 176 106                       |
-| 3     | Kafka REST       | 0.0771           | 64 856                        |
-| 4     | Redpanda REST    | 6.2749           | 797                           |
+| Место | Режим            | Сжатие  | Среднее время, с | Пропускная способность, msg/s |
+| ----- | ---------------- | ------- | ---------------- | ----------------------------- |
+| 1     | Redpanda zstd    | zstd    | 0.0250           | 200 029                       |
+| 2     | Kafka zstd       | zstd    | 0.0252           | 198 060                       |
+| 3     | Redpanda lz4     | lz4     | 0.0253           | 197 809                       |
+| 4     | Redpanda snappy  | snappy  | 0.0253           | 197 387                       |
+| 5     | Kafka lz4        | lz4     | 0.0264           | 189 386                       |
+| 6     | Redpanda binary  | none    | 0.0265           | 188 567                       |
+| 7     | Kafka snappy     | snappy  | 0.0266           | 187 990                       |
+| 8     | Kafka binary     | none    | 0.0273           | 183 094                       |
+| 9     | Kafka REST       | —       | 0.0631           | 79 245                        |
+| 10    | Redpanda gzip    | gzip    | 0.0715           | 69 915                        |
+| 11    | Kafka gzip       | gzip    | 0.0748           | 66 885                        |
+| 12    | Redpanda REST    | —       | 6.2832           | 796                           |
 
 > Примечание: в первых прогонах при «холодном» старте Redpanda бинарный клиент
 > мог выдавать таймауты `ApiVersionRequest`, что завышало время первого измерения.
@@ -82,17 +114,27 @@ Kafka binary is 222.16x faster than Redpanda REST
    msg/s) — в рамках погрешности одной машины (бенчмарк запускался внутри Docker
    на общем хосте, без выделенного сетевого изоляции).
 
-3. **Kafka REST (Confluent) заметно эффективнее Redpanda REST.** 64 856 vs
-   797 msg/s — разница более чем в 80 раз. Это ключевой результат теста:
+3. **Kafka REST (Confluent) заметно эффективнее Redpanda REST.** 79 245 vs
+   796 msg/s — разница более чем в 99 раз. Это ключевой результат теста:
    Pandaproxy в данной конфигурации (`v24.2.7`, `--overprovisioned`, 4G памяти)
    сильно уступает Confluent REST Proxy по пропускной способности при
    батч-загрузке base64-сообщений.
 
-4. **Рекомендация.** Для высоконагруженной записи использовать нативный
-   Kafka-протокол (librdkafka / официальные клиенты). REST-шлюзы стоит
-   применять только там, где нативный клиент недоступен (например, легковесные
-   клиенты без бинарных зависимостей), и предпочтение отдавать Confluent REST
-   Proxy перед Redpanda Pandaproxy при сопоставимых нагрузках.
+4. **Сжатие в бинарном режиме практически не снижает (а местами повышает)
+   пропускную способность** на этом наборе данных. `zstd`, `lz4` и `snappy`
+   показывают ~190–200 тыс. msg/s и опережают режим `none` (~183–189 тыс.
+   msg/s), тогда как `gzip` заметно медленнее (~67–70 тыс. msg/s) из-за
+   высокой CPU-стоимости сжатия. На JSON-сообщениях (хорошо сжимаемых)
+   выигрыш от уменьшения объёма передачи перекрывает затраты на сжатие для
+   `lz4`/`snappy`/`zstd`. Рекомендуется `zstd` или `lz4` как баланс
+   скорости и экономии трафика; `gzip` стоит избегать при высокой нагрузке.
+
+5. **Рекомендация.** Для высоконагруженной записи использовать нативный
+   Kafka-протокол (librdkafka / официальные клиенты) с включённым сжатием
+   `zstd`/`lz4`. REST-шлюзы стоит применять только там, где нативный клиент
+   недоступен (например, легковесные клиенты без бинарных зависимостей), и
+   предпочтение отдавать Confluent REST Proxy перед Redpanda Pandaproxy при
+   сопоставимых нагрузках.
 
 ## Как запустить
 

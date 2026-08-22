@@ -71,8 +71,11 @@ def gen_batch(n):
     return [make_message(i) for i in range(n)]
 
 
-def run_binary(broker, batch):
-    producer = Producer({"bootstrap.servers": broker, "acks": "1", "linger.ms": 5})
+def run_binary(broker, batch, compression=None):
+    conf = {"bootstrap.servers": broker, "acks": "1", "linger.ms": 5}
+    if compression:
+        conf["compression.type"] = compression
+    producer = Producer(conf)
 
     def _cb(err, msg):
         if err:
@@ -127,12 +130,25 @@ def measure(fn, batch):
     return avg, BATCH_SIZE / avg
 
 
-MODES = [
-    ("Kafka binary", lambda b: run_binary(KAFKA_BROKER, b)),
-    ("Kafka REST", lambda b: run_rest_confluent(REST_PROXY_KAFKA, b)),
-    ("Redpanda binary", lambda b: run_binary(REDPANDA_BROKER, b)),
-    ("Redpanda REST", lambda b: run_rest_redpanda(REST_PROXY_REDPANDA, b)),
-]
+COMPRESSIONS = [None, "gzip", "snappy", "lz4", "zstd"]
+
+
+def _binary_modes(broker, prefix):
+    modes = []
+    for comp in COMPRESSIONS:
+        label = f"{prefix} binary" if comp is None else f"{prefix} {comp}"
+        modes.append((label, lambda b, br=broker, c=comp: run_binary(br, b, c)))
+    return modes
+
+
+MODES = (
+    _binary_modes(KAFKA_BROKER, "Kafka")
+    + _binary_modes(REDPANDA_BROKER, "Redpanda")
+    + [
+        ("Kafka REST", lambda b: run_rest_confluent(REST_PROXY_KAFKA, b)),
+        ("Redpanda REST", lambda b: run_rest_redpanda(REST_PROXY_REDPANDA, b)),
+    ]
+)
 
 
 def main():
